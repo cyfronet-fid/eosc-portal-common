@@ -203,3 +203,7 @@
     }
   }
 }
+
+.eosc-common.footer-common a > .external-link-icon {
+  @include shared.external-link-icon;
+}
