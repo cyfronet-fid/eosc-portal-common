@@ -23,3 +23,11 @@ $palette-gray-80: rgba($palette-gray-100, 0.8);
 $font-size-sm: $font-size-base * .875 !default;
 
 $font-weight-normal: 300; // Ubuntu regular
+
+@mixin external-link-icon {
+  display: inline-block;
+  width: 0.5em;
+  height: 0.5em;
+  margin: 0 0 0 0.3em;
+  vertical-align: 0.05em;
+}

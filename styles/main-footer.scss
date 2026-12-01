@@ -203,3 +203,13 @@
     }
   }
 }
+
+.eosc-common.footer-common a > .external-link-icon {
+  @include shared.external-link-icon;
+}
+
+.eosc-common.footer-common .footer-menu a > .external-link-icon {
+  width: 0.5em;
+  height: 0.5em;
+  vertical-align: 0.05em;
+}

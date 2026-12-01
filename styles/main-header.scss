@@ -398,3 +398,7 @@ ul.login-dropdown {
   }
 
 }
+
+.commons-header .eosc-common.top .center-links a > .external-link-icon {
+  @include shared.external-link-icon;
+}
