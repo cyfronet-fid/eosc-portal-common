@@ -149,6 +149,7 @@ jobs:
           git commit -m "$APP: prod -> $TAG" -m "From $SOURCE@$SHA ($RUN_URL)"
           git push --force origin "$branch"
           if [ -z "$(gh pr list -R "$GITHUB_REPOSITORY_OWNER/gitops" --head "$branch" --json number --jq '.[].number')" ]; then
+            # shellcheck disable=SC2016  # backticks are markdown
             gh pr create -R "$GITHUB_REPOSITORY_OWNER/gitops" --base main --head "$branch" \
               --title "$APP: prod -> $TAG" \
               --body "$(printf 'Build of [%s](%s/%s/commit/%s).\n\nMerging this PR deploys it to production.\n\n```\n%s\n```\n\nBuilt by %s' \
