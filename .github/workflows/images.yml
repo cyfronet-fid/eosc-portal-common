@@ -1,19 +1,18 @@
 # Container image of the site (nginx with the built bundles), pushed to ghcr.io, and the image reference
 # written to the gitops repository (cyfronet-fid/gitops).
 #
-#   push to develop -> :latest-<sha7>, :latest  -> gitops versions/<repo>.latest.images (committed to main)
-#   push to master  -> :stable-<sha7>, :stable  -> gitops PR updating versions/<repo>.stable.images
+#   push to master  -> :stable-<sha7>, :stable  -> gitops PR updating versions/<repo>.prod.images (merge = deploy)
 #   pull request    -> build check only (nothing pushed, nothing written to gitops)
 #
-# One image holds the bundles for every environment (production, development, beta); consumers pick the
-# environment by path. So there is no stage/prod split here: a host runs either the `latest` (develop) or the
-# `stable` (master) version, chosen by which gitops file its stack reads.
+# There is a single (production) instance, so only master is built and published; develop is covered by the
+# pull request check. One image holds the bundles for every environment (production, development, beta);
+# consumers pick the environment by path.
 # Image: ghcr.io/cyfronet-fid/<repo>. The reference in gitops is COMMON_IMAGE=image:tag@digest.
 name: images
 
 on:
   push:
-    branches: [develop, master]
+    branches: [master]
   pull_request:
     branches: [develop, master]
 
@@ -43,16 +42,13 @@ jobs:
       - id: meta
         env:
           EVENT: ${{ github.event_name }}
-          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           sha7="${GITHUB_SHA:0:7}"
           if [ "$EVENT" = pull_request ]; then
             kind=check; tags="check"
-          elif [ "$BRANCH" = master ]; then
-            kind=stable; tags="stable-$sha7 stable"
           else
-            kind=latest; tags="latest-$sha7 latest"
+            kind=prod; tags="stable-$sha7 stable"
           fi
           {
             echo "kind=$kind"; echo "tags=$tags"; echo "tag=${tags%% *}"
@@ -137,24 +133,15 @@ jobs:
           git add "$file"
           git diff --cached --quiet && { echo "no change"; exit 0; }
 
-          if [ "$KIND" = latest ]; then
-            git commit -m "$APP: latest -> $TAG" -m "From $SOURCE@$SHA ($RUN_URL)"
-            for i in 1 2 3 4 5; do
-              git push origin HEAD:main && exit 0
-              sleep $((i * 3)); git pull --rebase origin main
-            done
-            echo "::error::could not push to gitops main"; exit 1
-          fi
-
-          # stable: a pull request, merging it deploys
+          # a pull request: merging it deploys
           branch="release/$APP-$TAG"
           git switch -c "$branch"
-          git commit -m "$APP: stable -> $TAG" -m "From $SOURCE@$SHA ($RUN_URL)"
+          git commit -m "$APP: prod -> $TAG" -m "From $SOURCE@$SHA ($RUN_URL)"
           git push --force origin "$branch"
           if [ -z "$(gh pr list -R "$GITHUB_REPOSITORY_OWNER/gitops" --head "$branch" --json number --jq '.[].number')" ]; then
             # shellcheck disable=SC2016  # backticks are markdown
             gh pr create -R "$GITHUB_REPOSITORY_OWNER/gitops" --base main --head "$branch" \
-              --title "$APP: stable -> $TAG" \
-              --body "$(printf 'Build of [%s](%s/%s/commit/%s).\n\nMerging this PR deploys it to the hosts that use the stable version.\n\n```\n%s\n```\n\nBuilt by %s' \
+              --title "$APP: prod -> $TAG" \
+              --body "$(printf 'Build of [%s](%s/%s/commit/%s).\n\nMerging this PR deploys it to production.\n\n```\n%s\n```\n\nBuilt by %s' \
                 "${SHA:0:7}" "$GITHUB_SERVER_URL" "$SOURCE" "$SHA" "$REF" "$RUN_URL")"
           fi
