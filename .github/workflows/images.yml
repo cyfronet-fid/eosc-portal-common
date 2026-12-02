@@ -2,17 +2,17 @@
 # written to the gitops repository (cyfronet-fid/gitops).
 #
 #   push to master  -> :stable-<sha7>, :stable  -> gitops PR updating versions/<repo>.prod.images (merge = deploy)
-#   pull request    -> build check only (nothing pushed, nothing written to gitops)
+#   push to develop, pull request -> build check only (nothing pushed, nothing written to gitops)
 #
-# There is a single (production) instance, so only master is built and published; develop is covered by the
-# pull request check. One image holds the bundles for every environment (production, development, beta);
+# There is a single (production) instance, so only master is published; develop and pull requests
+# are only built, to see that the build does not break. One image holds the bundles for every environment (production, development, beta);
 # consumers pick the environment by path.
 # Image: ghcr.io/cyfronet-fid/<repo>. The reference in gitops is COMMON_IMAGE=image:tag@digest.
 name: images
 
 on:
   push:
-    branches: [master]
+    branches: [develop, master]
   pull_request:
     branches: [develop, master]
 
@@ -42,10 +42,11 @@ jobs:
       - id: meta
         env:
           EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           sha7="${GITHUB_SHA:0:7}"
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] || [ "$BRANCH" != master ]; then
             kind=check; tags="check"
           else
             kind=prod; tags="stable-$sha7 stable"
