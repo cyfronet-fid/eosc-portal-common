@@ -1,0 +1,156 @@
+# Container image of the site (nginx with the built bundles), pushed to ghcr.io, and the image reference
+# written to the gitops repository (cyfronet-fid/gitops).
+#
+#   push to develop -> :beta-<sha7>, :beta      -> gitops versions/<repo>.stage.images (committed to main)
+#   push to master  -> :stable-<sha7>, :stable  -> gitops PR updating versions/<repo>.prod.images
+#   pull request    -> build check only (nothing pushed, nothing written to gitops)
+#
+# Image: ghcr.io/cyfronet-fid/<repo>. The reference in gitops is COMMON_IMAGE=image:tag@digest.
+name: images
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+    branches: [develop, master]
+
+concurrency:
+  # the newest commit of a branch wins; a pull request check never cancels a branch build
+  group: images-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  APP: ${{ github.event.repository.name }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      kind: ${{ steps.meta.outputs.kind }}
+      tag: ${{ steps.meta.outputs.tag }}
+      ref: ${{ steps.publish.outputs.ref }}
+    steps:
+      - id: meta
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha7="${GITHUB_SHA:0:7}"
+          if [ "$EVENT" = pull_request ]; then
+            kind=check; tags="check"
+          elif [ "$BRANCH" = master ]; then
+            kind=prod; tags="stable-$sha7 stable"
+          else
+            kind=stage; tags="beta-$sha7 beta"
+          fi
+          {
+            echo "kind=$kind"; echo "tags=$tags"; echo "tag=${tags%% *}"
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: steps.meta.outputs.kind != 'check'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          labels: |
+            org.opencontainers.image.title=${{ env.APP }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # PR check: build only (cacheonly = no image output, nothing pushed)
+          outputs: >-
+            ${{ steps.meta.outputs.kind == 'check' && 'type=cacheonly' ||
+            format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) }}
+          cache-from: type=gha
+          # PR checks only read the cache (keeps the 10 GB cache quota for real builds)
+          cache-to: ${{ steps.meta.outputs.kind != 'check' && 'type=gha,mode=max' || '' }}
+      - id: publish
+        if: steps.meta.outputs.kind != 'check'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          args=()
+          for t in $TAGS; do args+=(-t "$IMAGE:$t"); done
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+          ref="COMMON_IMAGE=$IMAGE:${TAGS%% *}@$DIGEST"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          { echo "### Image ($TAGS)"; echo '```'; echo "$ref"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  gitops:
+    needs: build
+    if: needs.build.outputs.kind != 'check' && vars.GITOPS_APP_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gitops
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/gitops
+          token: ${{ steps.app.outputs.token }}
+          path: gitops
+      - name: Write the image reference
+        working-directory: gitops
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          KIND: ${{ needs.build.outputs.kind }}
+          TAG: ${{ needs.build.outputs.tag }}
+          REF: ${{ needs.build.outputs.ref }}
+          SHA: ${{ github.sha }}
+          SOURCE: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          uid=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id 2>/dev/null || true)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${uid:+$uid+}${APP_SLUG}[bot]@users.noreply.github.com"
+
+          file="versions/$APP.$KIND.images"
+          mkdir -p versions
+          echo "$REF" > "$file"
+          git add "$file"
+          git diff --cached --quiet && { echo "no change"; exit 0; }
+
+          if [ "$KIND" = stage ]; then
+            git commit -m "$APP: stage -> $TAG" -m "From $SOURCE@$SHA ($RUN_URL)"
+            for i in 1 2 3 4 5; do
+              git push origin HEAD:main && exit 0
+              sleep $((i * 3)); git pull --rebase origin main
+            done
+            echo "::error::could not push to gitops main"; exit 1
+          fi
+
+          # prod: a pull request, merging it deploys
+          branch="release/$APP-$TAG"
+          git switch -c "$branch"
+          git commit -m "$APP: prod -> $TAG" -m "From $SOURCE@$SHA ($RUN_URL)"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list -R "$GITHUB_REPOSITORY_OWNER/gitops" --head "$branch" --json number --jq '.[].number')" ]; then
+            gh pr create -R "$GITHUB_REPOSITORY_OWNER/gitops" --base main --head "$branch" \
+              --title "$APP: prod -> $TAG" \
+              --body "$(printf 'Build of [%s](%s/%s/commit/%s).\n\nMerging this PR deploys it to production.\n\n```\n%s\n```\n\nBuilt by %s' \
+                "${SHA:0:7}" "$GITHUB_SERVER_URL" "$SOURCE" "$SHA" "$REF" "$RUN_URL")"
+          fi
