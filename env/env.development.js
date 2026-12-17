@@ -8,6 +8,7 @@ const environment = {
   defaultConfiguration,
   marketplaceUrl: "http://marketplace.docker-fid.grid.cyf-kr.edu.pl",
   dashboardUrl: "https://eosc-user-dashboard.docker-fid.grid.cyf-kr.edu.pl",
+  creditsEnabled: true,
   production: false,
   windowTagName: "eosccommon",
 };
