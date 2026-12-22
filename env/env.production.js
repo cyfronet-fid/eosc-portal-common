@@ -8,6 +8,7 @@ const environment = {
   defaultConfiguration,
   marketplaceUrl: "https://userspace.sandbox.eosc-beyond.eu",
   dashboardUrl: "https://my.sandbox.eosc-beyond.eu",
+  creditsEnabled: false,
   production: true,
   windowTagName: "eosccommon",
 };
