@@ -61,10 +61,8 @@ export default class EoscMainHeaderLogoutBtn extends Component {
 
   eoscLinks() {
     const marketplaceUrl = environment.marketplaceUrl;
-    const dashboardUrl = environment.dashboardUrl;
     const creditsEnabled = environment.creditsEnabled === true;
     return [
-      { href: dashboardUrl, caption: "Dashboard" },
       { href: `${marketplaceUrl}/projects`, caption: "My projects" },
       ...(creditsEnabled ? [{ href: `${marketplaceUrl}/credits`, caption: "My credits", "data-e2e": "credits" }] : []),
       // favourites will be move shortly to dashboard
